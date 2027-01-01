@@ -12,9 +12,10 @@ Two VTEPs have two VRFs each, and each VRF imports the EVPN route-target of
 the other one. A route that a VTEP learns in vrf1 from a BGP unicast peer (a
 load balancer) is exported as a type-5 route and imported into vrf2 by the
 *other* VTEP, but not by vrf2 of the *same* VTEP: that is the issue. The PR
-makes the local VRF import it too. The lab also shows a limit that remains
-with the PR: when vrf1 has two equal-cost paths (two load balancers), vrf2 of
-the same VTEP gets only one of them.
+makes the local VRF import it too. The lab also checks that vrf2 keeps the
+load balancing of vrf1: when vrf1 has two equal-cost paths (two load
+balancers), vrf2 of the same VTEP must use both. An earlier revision of the PR
+imported only the best path; the current one imports both.
 
 Addressing: the VIP 203.0.113.1/32 and 192.0.2.2/32 are documentation blocks
 (RFC 5737); the underlay, the VTEPs and 10.0.110.0/24 keep the private
@@ -101,7 +102,7 @@ they only observe the converged lab, so each of them reports its own result.
 
 ## Results
 
-Measured with PR #25044 at 560db32309 and its merge base 72a0a6ac22 (FRR
+Measured with PR #25044 at 3e911bbfa6 and its merge base 72a0a6ac22 (FRR
 master), on Linux 6.12. Both VTEPs run the same build.
 
 | Test | base, `rt` | PR, `rt` | base, `vpn` | PR, `vpn` |
@@ -110,13 +111,12 @@ master), on Linux 6.12. Both VTEPs run the same build.
 | `test_r1_vrf2_imports_vip` | **fail** | pass | pass | pass |
 | `test_connected_subnet_via_local_vrf` | **fail** | pass | pass | pass |
 | `test_r2_evpn_routes_no_duplicate_type5` | pass | pass | pass | pass |
-| `test_r1_vrf2_vip_multipath` | **fail** | **fail** | pass | pass |
+| `test_r1_vrf2_vip_multipath` | **fail** | pass | pass | pass |
 
 Without the PR and without the workaround (base, `rt`), r1 vrf2 has no route
 to 203.0.113.1/32 and reaches 10.0.110.0/24 through r2: this is the issue.
 
-With the PR (`rt`), r1 vrf2 gets the route, but with the next hop of the best
-path of vrf1 only:
+With the PR (`rt`), r1 vrf2 gets the route with both next hops of vrf1:
 
 ```console
 r1# ip route show vrf vrf1 203.0.113.1/32
@@ -124,18 +124,21 @@ r1# ip route show vrf vrf1 203.0.113.1/32
 	nexthop via 10.0.110.2 dev l2vni110 weight 1
 	nexthop via 10.0.110.3 dev l2vni110 weight 1
 r1# ip route show vrf vrf2 203.0.113.1/32
-203.0.113.1 nhid 35 via 10.0.110.2 dev l2vni110 proto bgp metric 20
-```
-
-With the leak through the VPN table (`vpn`, with or without the PR), r1 vrf2
-has both next hops:
-
-```console
-r1# ip route show vrf vrf2 203.0.113.1/32
-203.0.113.1 nhid 40 proto bgp metric 20
+203.0.113.1 nhid 42 proto bgp metric 20
 	nexthop via 10.0.110.2 dev l2vni110 weight 1
 	nexthop via 10.0.110.3 dev l2vni110 weight 1
 ```
+
+An earlier revision of the PR (560db32309) imported only the best path of
+vrf1, and `test_r1_vrf2_vip_multipath` failed with it:
+
+```console
+r1# ip route show vrf vrf2 203.0.113.1/32
+203.0.113.1 nhid 35 via 10.0.110.2 dev l2vni110 proto bgp metric 20
+```
+
+The leak through the VPN table (`vpn`, with or without the PR) also gives r1
+vrf2 both next hops.
 
 ## Files
 
